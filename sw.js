@@ -1,11 +1,14 @@
-const CACHE_NAME = 'artha-v68';
+const CACHE_NAME = 'artha-v70';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=68',
+  './app.html',
+  './landing.css',
+  './style.css?v=70',
   './style.css',
-  './js/main.js?v=68',
+  './js/main.js?v=70',
   './js/main.js',
+  './js/landing3d.js',
   './js/config.js',
   './js/utils.js',
   './js/state.js',
@@ -13,6 +16,7 @@ const ASSETS = [
   './js/api/presence.js',
   './js/api/sync.js',
   './js/api/auth.js',
+  './js/modules/wallets.js',
   './js/modules/transactions.js',
   './js/modules/budgets.js',
   './js/modules/momBalance.js',

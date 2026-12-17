@@ -3,7 +3,15 @@
    Utilitas Kontrol Modal & Ekspor / Impor Data Cadangan
    ========================================================================== */
 
-import { appState, saveTransactions, saveBudgets, saveMomBalance } from '../state.js';
+import {
+  appState,
+  saveTransactions,
+  saveBudgets,
+  saveWallets,
+  saveMomBalance,
+  saveSavingsGoals,
+  saveDebts
+} from '../state.js';
 import { getCategoryObj } from '../utils.js';
 
 let appRenderer = null;
@@ -73,7 +81,27 @@ export function importDataJSON(e) {
       const data = JSON.parse(event.target.result);
       if (data.transactions && Array.isArray(data.transactions)) {
         appState.transactions = data.transactions;
-        if (data.budgets) appState.budgets = data.budgets;
+        if (data.budgets) {
+          const cleanBudgets = { ...data.budgets };
+          delete cleanBudgets.__artha_wallets_v1;
+          appState.budgets = cleanBudgets;
+        }
+        if (Array.isArray(data.wallets) && data.wallets.length > 0) {
+          appState.wallets = data.wallets;
+          saveWallets();
+        }
+        if (Array.isArray(data.savingsGoals)) {
+          appState.savingsGoals = data.savingsGoals;
+          saveSavingsGoals();
+        }
+        if (Array.isArray(data.debts)) {
+          appState.debts = data.debts;
+          saveDebts();
+        }
+        if (data.momBalance !== undefined && data.momBalance !== null) {
+          appState.momBalance = Number(data.momBalance) || 0;
+          saveMomBalance();
+        }
 
         saveTransactions();
         saveBudgets();

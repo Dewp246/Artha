@@ -5,7 +5,7 @@
 import { appState, saveBudgetsLocal } from '../state.js';
 import { CATEGORIES } from '../config.js';
 import { pushToSupabase } from '../api/sync.js';
-import { formatRupiah, getCategoryObj, escapeHtml } from '../utils.js';
+import { formatRupiah, getCategoryObj, escapeHtml, isTransferTx } from '../utils.js';
 
 export function renderBudgetProgress() {
   const container = document.getElementById('budgetProgressContainer');
@@ -17,7 +17,7 @@ export function renderBudgetProgress() {
 
   const categorySpent = {};
   (appState.transactions || []).forEach(tx => {
-    if (!tx || !tx.date) return;
+    if (!tx || !tx.date || isTransferTx(tx)) return;
     const txDate = new Date(tx.date);
     if (tx.type === 'EXPENSE' && txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
       categorySpent[tx.category] = (categorySpent[tx.category] || 0) + Number(tx.amount || 0);
@@ -115,7 +115,7 @@ export function calculateFinancialHealth() {
   const needsCategories = new Set(['cat_food', 'cat_transport', 'cat_bills', 'cat_health', 'cat_education']);
 
   (appState.transactions || []).forEach(tx => {
-    if (!tx || !tx.date) return;
+    if (!tx || !tx.date || isTransferTx(tx)) return;
     const d = new Date(tx.date);
     if (d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
       const amt = Number(tx.amount) || 0;
@@ -164,7 +164,7 @@ export function calculateFinancialHealth() {
     if (limit > 0) {
       let spent = 0;
       (appState.transactions || []).forEach(tx => {
-        if (!tx || !tx.date) return;
+        if (!tx || !tx.date || isTransferTx(tx)) return;
         const d = new Date(tx.date);
         if (tx.type === 'EXPENSE' && tx.category === catId && d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
           spent += Number(tx.amount) || 0;
@@ -267,7 +267,7 @@ export function renderOverspendingAlerts() {
 
   const spentPerCategory = {};
   (appState.transactions || []).forEach(tx => {
-    if (!tx || !tx.date) return;
+    if (!tx || !tx.date || isTransferTx(tx)) return;
     const d = new Date(tx.date);
     if (tx.type === 'EXPENSE' && d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
       spentPerCategory[tx.category] = (spentPerCategory[tx.category] || 0) + (Number(tx.amount) || 0);

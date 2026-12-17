@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { appState } from '../state.js';
-import { formatRupiah, formatDate, escapeHtml, getCategoryObj, showToast } from '../utils.js';
+import { formatRupiah, formatDate, escapeHtml, getCategoryObj, showToast, isTransferTx } from '../utils.js';
 
 export function compileFinancialReportHtml(preset = 'CURRENT_MONTH') {
   const now = new Date();
@@ -105,7 +105,7 @@ export function compileFinancialReportHtml(preset = 'CURRENT_MONTH') {
   const categorySummary = {};
 
   txToPrint.forEach(t => {
-    if (!t) return;
+    if (!t || isTransferTx(t)) return;
     const amt = Number(t.amount) || 0;
     if (t.type === 'INCOME') {
       totalIncome += amt;

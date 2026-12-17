@@ -2,11 +2,19 @@
    DewpBank - Global State Store & Persistence Layer
    ========================================================================== */
 
-import { DEFAULT_BUDGETS, STORAGE_KEYS } from './config.js';
+import { DEFAULT_BUDGETS, DEFAULT_WALLETS, STORAGE_KEYS } from './config.js';
+
+export function getDefaultWallets() {
+  return DEFAULT_WALLETS.map(w => ({
+    ...w,
+    aliases: Array.isArray(w.aliases) ? [...w.aliases] : [w.name]
+  }));
+}
 
 export const appState = {
   transactions: [],
   budgets: { ...DEFAULT_BUDGETS },
+  wallets: getDefaultWallets(),
   momBalance: 0,
   savingsGoals: [],
   debts: [],
@@ -18,6 +26,7 @@ export const appState = {
   },
   savingsFilter: 'ALL',
   debtsFilter: 'ALL',
+  walletsFilter: 'ALL',
   txDatePreset: 'ALL',
   supabaseUrl: '',
   supabaseKey: '',
@@ -34,6 +43,7 @@ export const chartState = {
 export function resetAppStateData() {
   appState.transactions = [];
   appState.budgets = { ...DEFAULT_BUDGETS };
+  appState.wallets = getDefaultWallets();
   appState.momBalance = 0;
   appState.savingsGoals = [];
   appState.debts = [];
@@ -47,6 +57,7 @@ export function loadUserLocalData(userId) {
 
   const txKey = STORAGE_KEYS.transactions(userId);
   const budgetKey = STORAGE_KEYS.budgets(userId);
+  const walletsKey = STORAGE_KEYS.wallets(userId);
   const momKey = STORAGE_KEYS.momBalance(userId);
   const savingsKey = STORAGE_KEYS.savingsGoals(userId);
   const debtsKey = STORAGE_KEYS.debts(userId);
@@ -54,6 +65,7 @@ export function loadUserLocalData(userId) {
 
   const savedTx = localStorage.getItem(txKey);
   const savedBudgets = localStorage.getItem(budgetKey);
+  const savedWallets = localStorage.getItem(walletsKey);
   const savedMom = localStorage.getItem(momKey);
   const savedSavings = localStorage.getItem(savingsKey);
   const savedDebts = localStorage.getItem(debtsKey);
@@ -75,14 +87,31 @@ export function loadUserLocalData(userId) {
   if (savedBudgets) {
     try {
       const parsedBudgets = JSON.parse(savedBudgets);
-      appState.budgets = (parsedBudgets && typeof parsedBudgets === 'object')
-        ? { ...DEFAULT_BUDGETS, ...parsedBudgets }
-        : { ...DEFAULT_BUDGETS };
+      if (parsedBudgets && typeof parsedBudgets === 'object') {
+        const cleanBudgets = { ...DEFAULT_BUDGETS, ...parsedBudgets };
+        delete cleanBudgets.__artha_wallets_v1;
+        appState.budgets = cleanBudgets;
+      } else {
+        appState.budgets = { ...DEFAULT_BUDGETS };
+      }
     } catch (e) {
       appState.budgets = { ...DEFAULT_BUDGETS };
     }
   } else {
     appState.budgets = { ...DEFAULT_BUDGETS };
+  }
+
+  if (savedWallets) {
+    try {
+      const parsedWallets = JSON.parse(savedWallets);
+      appState.wallets = (Array.isArray(parsedWallets) && parsedWallets.length > 0)
+        ? parsedWallets
+        : getDefaultWallets();
+    } catch (e) {
+      appState.wallets = getDefaultWallets();
+    }
+  } else {
+    appState.wallets = getDefaultWallets();
   }
 
   if (savedMom !== null && savedMom !== undefined) {
@@ -126,7 +155,15 @@ export function saveTransactionsLocal() {
 
 export function saveBudgetsLocal() {
   if (appState.user?.id) {
-    localStorage.setItem(STORAGE_KEYS.budgets(appState.user.id), JSON.stringify(appState.budgets));
+    const clean = { ...(appState.budgets || {}) };
+    delete clean.__artha_wallets_v1;
+    localStorage.setItem(STORAGE_KEYS.budgets(appState.user.id), JSON.stringify(clean));
+  }
+}
+
+export function saveWalletsLocal() {
+  if (appState.user?.id) {
+    localStorage.setItem(STORAGE_KEYS.wallets(appState.user.id), JSON.stringify(appState.wallets || []));
   }
 }
 
@@ -164,6 +201,11 @@ export function saveTransactions() {
 
 export function saveBudgets() {
   saveBudgetsLocal();
+  if (typeof cloudPusher === 'function') cloudPusher();
+}
+
+export function saveWallets() {
+  saveWalletsLocal();
   if (typeof cloudPusher === 'function') cloudPusher();
 }
 

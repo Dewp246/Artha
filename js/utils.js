@@ -2,7 +2,11 @@
    DewpBank - Utility Helpers & Formatters
    ========================================================================== */
 
-import { CATEGORIES } from './config.js';
+import { CATEGORIES, TRANSFER_CATEGORIES } from './config.js';
+
+export function isTransferTx(tx) {
+  return Boolean(tx && (tx.category === 'cat_transfer_out' || tx.category === 'cat_transfer_in'));
+}
 
 export function escapeHtml(str) {
   if (!str) return '';
@@ -35,6 +39,9 @@ export function formatDate(isoString) {
 }
 
 export function getCategoryObj(catId) {
+  if (catId && TRANSFER_CATEGORIES[catId]) {
+    return TRANSFER_CATEGORIES[catId];
+  }
   const allCats = [...CATEGORIES.EXPENSE, ...CATEGORIES.INCOME];
   return allCats.find(c => c.id === catId) || { name: catId || 'Lainnya', icon: 'ri-price-tag-3-line', color: '#64748b' };
 }

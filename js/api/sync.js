@@ -3,10 +3,25 @@
    ========================================================================== */
 
 import { getSupabaseClient, initSupabaseClient } from './supabase.js';
-import { appState, getDeletedIds, addDeletedId, resetAppStateData } from '../state.js';
+import { appState, getDeletedIds, addDeletedId, resetAppStateData, getDefaultWallets } from '../state.js';
 import { STORAGE_KEYS, DEFAULT_BUDGETS, cleanSupabaseUrl } from '../config.js';
 import { markSelfPush, isSelfPushCooldownActive } from './presence.js';
 export { subscribeToSupabaseRealtime, markSelfPush, isSelfPushCooldownActive } from './presence.js';
+
+const WALLETS_FALLBACK_KEY = '__artha_wallets_v1';
+let walletsColumnAvailable = true;
+
+function stripWalletFallback(budgetsObj) {
+  const clean = (budgetsObj && typeof budgetsObj === 'object') ? { ...budgetsObj } : {};
+  delete clean[WALLETS_FALLBACK_KEY];
+  return clean;
+}
+
+function isMissingWalletsColumnError(err) {
+  if (!err) return false;
+  const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''} ${err.code || ''}`.toLowerCase();
+  return msg.includes('wallets') || msg.includes('pgrst204') || msg.includes('42703');
+}
 
 export async function pushTransactionsArray(txList, userId) {
   const supabaseClient = getSupabaseClient();
@@ -76,29 +91,36 @@ export async function fetchFromSupabase(onRender, force = false) {
         item => !deletedIds.has(item.id) && !item.id?.startsWith('tx_demo_') && !item.note?.includes('Uang Jajan Bulanan dari Orang Tua')
       );
 
-      // Deduplikasi cerdas berdasarkan tipe, jumlah, catatan, dan tanggal
-      const seenKeys = new Set();
+      // Deduplikasi cerdas: fuzzy hanya untuk legacy tx_real_, selain itu strictly by id
+      const seenIds = new Set();
+      const seenLegacyKeys = new Set();
       const dedupedTransactions = [];
       const duplicateIdsToDelete = [];
 
       validRemoteList.forEach(item => {
-        const normNote = (item.note || '').trim().toLowerCase();
-        const key = `${item.type}_${Number(item.amount)}_${normNote}_${item.date ? item.date.slice(0, 10) : ''}`;
+        if (!item?.id) return;
+        if (seenIds.has(item.id)) return;
+        seenIds.add(item.id);
 
-        if (seenKeys.has(key) && item.id?.startsWith('tx_real_')) {
-          duplicateIdsToDelete.push(item.id);
-        } else if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          dedupedTransactions.push({
-            id: item.id,
-            type: item.type,
-            amount: Number(item.amount),
-            category: item.category,
-            payment: item.payment || 'Tunai / Cash',
-            date: item.date,
-            note: item.note || ''
-          });
+        if (item.id.startsWith('tx_real_')) {
+          const normNote = (item.note || '').trim().toLowerCase();
+          const key = `${item.type}_${Number(item.amount)}_${normNote}_${item.date ? item.date.slice(0, 10) : ''}`;
+          if (seenLegacyKeys.has(key)) {
+            duplicateIdsToDelete.push(item.id);
+            return;
+          }
+          seenLegacyKeys.add(key);
         }
+
+        dedupedTransactions.push({
+          id: item.id,
+          type: item.type,
+          amount: Number(item.amount),
+          category: item.category,
+          payment: item.payment || 'Tunai / Cash',
+          date: item.date,
+          note: item.note || ''
+        });
       });
 
       if (duplicateIdsToDelete.length > 0) {
@@ -118,12 +140,33 @@ export async function fetchFromSupabase(onRender, force = false) {
       .maybeSingle();
 
     if (!settingsRes.error && settingsRes.data) {
-      if (settingsRes.data.budgets && typeof settingsRes.data.budgets === 'object') {
-        appState.budgets = { ...DEFAULT_BUDGETS, ...settingsRes.data.budgets };
+      if (!('wallets' in settingsRes.data)) {
+        walletsColumnAvailable = false;
+      }
+
+      const rawBudgets = settingsRes.data.budgets;
+      const embeddedWallets = (rawBudgets && typeof rawBudgets === 'object' && Array.isArray(rawBudgets[WALLETS_FALLBACK_KEY]))
+        ? rawBudgets[WALLETS_FALLBACK_KEY]
+        : null;
+
+      if (rawBudgets && typeof rawBudgets === 'object') {
+        appState.budgets = { ...DEFAULT_BUDGETS, ...stripWalletFallback(rawBudgets) };
         localStorage.setItem(STORAGE_KEYS.budgets(userId), JSON.stringify(appState.budgets));
       } else {
         appState.budgets = { ...DEFAULT_BUDGETS };
       }
+
+      const remoteWallets = (Array.isArray(settingsRes.data.wallets) && settingsRes.data.wallets.length > 0)
+        ? settingsRes.data.wallets
+        : (Array.isArray(embeddedWallets) && embeddedWallets.length > 0 ? embeddedWallets : null);
+
+      if (remoteWallets) {
+        appState.wallets = remoteWallets;
+      } else if (!Array.isArray(appState.wallets) || appState.wallets.length === 0) {
+        appState.wallets = getDefaultWallets();
+      }
+      localStorage.setItem(STORAGE_KEYS.wallets(userId), JSON.stringify(appState.wallets));
+
       if (settingsRes.data.mom_balance !== undefined && settingsRes.data.mom_balance !== null) {
         appState.momBalance = Number(settingsRes.data.mom_balance);
         localStorage.setItem(STORAGE_KEYS.momBalance(userId), appState.momBalance.toString());
@@ -143,22 +186,47 @@ export async function fetchFromSupabase(onRender, force = false) {
     } else if (!settingsRes.error && !settingsRes.data) {
       // Akun baru belum memiliki record: inisialisasi default dan simpan
       appState.budgets = { ...DEFAULT_BUDGETS };
+      appState.wallets = getDefaultWallets();
       appState.momBalance = 0;
       appState.savingsGoals = [];
       appState.debts = [];
       localStorage.setItem(STORAGE_KEYS.budgets(userId), JSON.stringify(appState.budgets));
+      localStorage.setItem(STORAGE_KEYS.wallets(userId), JSON.stringify(appState.wallets));
       localStorage.setItem(STORAGE_KEYS.momBalance(userId), '0');
       localStorage.setItem(STORAGE_KEYS.savingsGoals(userId), '[]');
       localStorage.setItem(STORAGE_KEYS.debts(userId), '[]');
 
-      await supabaseClient.from('user_settings').upsert({
-        user_id: userId,
-        budgets: appState.budgets,
-        mom_balance: 0,
-        savings_goals: [],
-        debts: [],
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id' });
+      const initPayload = walletsColumnAvailable
+        ? {
+            user_id: userId,
+            budgets: appState.budgets,
+            wallets: appState.wallets,
+            mom_balance: 0,
+            savings_goals: [],
+            debts: [],
+            updated_at: new Date().toISOString()
+          }
+        : {
+            user_id: userId,
+            budgets: { ...appState.budgets, [WALLETS_FALLBACK_KEY]: appState.wallets },
+            mom_balance: 0,
+            savings_goals: [],
+            debts: [],
+            updated_at: new Date().toISOString()
+          };
+
+      const { error: initErr } = await supabaseClient.from('user_settings').upsert(initPayload, { onConflict: 'user_id' });
+      if (initErr && walletsColumnAvailable && isMissingWalletsColumnError(initErr)) {
+        walletsColumnAvailable = false;
+        await supabaseClient.from('user_settings').upsert({
+          user_id: userId,
+          budgets: { ...appState.budgets, [WALLETS_FALLBACK_KEY]: appState.wallets },
+          mom_balance: 0,
+          savings_goals: [],
+          debts: [],
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'user_id' });
+      }
     }
 
     if (typeof onRender === 'function') onRender();
@@ -197,23 +265,63 @@ export async function pushToSupabase() {
     }
 
     // Update user_settings (primary key is user_id)
-    // 1. Try full payload with onConflict: 'user_id'
-    const fullSettings = {
-      user_id: userId,
-      budgets: appState.budgets,
-      mom_balance: appState.momBalance,
-      savings_goals: appState.savingsGoals || [],
-      debts: appState.debts || [],
-      broadcast_notice: appState.broadcastNotice || null,
-      updated_at: new Date().toISOString()
-    };
+    const cleanBudgets = stripWalletFallback(appState.budgets);
+    const walletsPayload = (Array.isArray(appState.wallets) && appState.wallets.length > 0)
+      ? appState.wallets
+      : getDefaultWallets();
 
-    const { error: fullError } = await supabaseClient
-      .from('user_settings')
-      .upsert(fullSettings, { onConflict: 'user_id' });
+    let upsertError = null;
 
-    if (fullError) {
-      console.warn('Full user_settings upsert error, falling back to basic columns:', fullError);
+    if (walletsColumnAvailable) {
+      const fullSettings = {
+        user_id: userId,
+        budgets: cleanBudgets,
+        wallets: walletsPayload,
+        mom_balance: appState.momBalance,
+        savings_goals: appState.savingsGoals || [],
+        debts: appState.debts || [],
+        broadcast_notice: appState.broadcastNotice || null,
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await supabaseClient
+        .from('user_settings')
+        .upsert(fullSettings, { onConflict: 'user_id' });
+      upsertError = error;
+
+      if (upsertError && isMissingWalletsColumnError(upsertError)) {
+        walletsColumnAvailable = false;
+        const safeSettings = {
+          user_id: userId,
+          budgets: { ...cleanBudgets, [WALLETS_FALLBACK_KEY]: walletsPayload },
+          mom_balance: appState.momBalance,
+          savings_goals: appState.savingsGoals || [],
+          debts: appState.debts || [],
+          broadcast_notice: appState.broadcastNotice || null,
+          updated_at: new Date().toISOString()
+        };
+        const { error: retryErr } = await supabaseClient
+          .from('user_settings')
+          .upsert(safeSettings, { onConflict: 'user_id' });
+        upsertError = retryErr;
+      }
+    } else {
+      const safeSettings = {
+        user_id: userId,
+        budgets: { ...cleanBudgets, [WALLETS_FALLBACK_KEY]: walletsPayload },
+        mom_balance: appState.momBalance,
+        savings_goals: appState.savingsGoals || [],
+        debts: appState.debts || [],
+        broadcast_notice: appState.broadcastNotice || null,
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await supabaseClient
+        .from('user_settings')
+        .upsert(safeSettings, { onConflict: 'user_id' });
+      upsertError = error;
+    }
+
+    if (upsertError) {
+      console.warn('Full user_settings upsert error, falling back to basic columns:', upsertError);
       // Fallback: table in Supabase might only have user_id, mom_balance, updated_at
       const basicSettings = {
         user_id: userId,

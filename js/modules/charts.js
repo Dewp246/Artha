@@ -4,7 +4,7 @@
 
 import { appState, chartState } from '../state.js';
 import { CATEGORIES } from '../config.js';
-import { formatRupiah } from '../utils.js';
+import { formatRupiah, isTransferTx } from '../utils.js';
 
 export function renderCharts() {
   renderCashFlowChart();
@@ -24,7 +24,7 @@ export function renderCashFlowChart() {
   const expenseData = new Array(12).fill(0);
 
   (appState.transactions || []).forEach(tx => {
-    if (!tx || !tx.date) return;
+    if (!tx || !tx.date || isTransferTx(tx)) return;
     const d = new Date(tx.date);
     if (d.getFullYear() === selectedYear) {
       const monthIdx = d.getMonth();
@@ -117,7 +117,7 @@ export function renderExpenseDonutChart() {
 
   const categoryTotals = {};
   (appState.transactions || []).forEach(tx => {
-    if (!tx || !tx.date) return;
+    if (!tx || !tx.date || isTransferTx(tx)) return;
     const d = new Date(tx.date);
     if (tx.type === 'EXPENSE' && d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
       categoryTotals[tx.category] = (categoryTotals[tx.category] || 0) + Number(tx.amount || 0);

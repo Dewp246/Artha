@@ -58,6 +58,7 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.u
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS user_id UUID PRIMARY KEY REFERENCES auth.users(id);
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS mom_balance NUMERIC DEFAULT 0;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS budgets JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS wallets JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS savings_goals JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS debts JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS broadcast_notice JSONB;

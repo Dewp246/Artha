@@ -8,6 +8,7 @@ import { getSupabaseClient } from '../api/supabase.js';
 import { fetchFromSupabase } from '../api/sync.js';
 import { getCashFlowChartInstance, getExpenseDonutChartInstance } from '../modules/charts.js';
 import { renderTransactionsTable } from '../modules/transactions.js';
+import { renderWalletsView } from '../modules/wallets.js';
 import { renderSavingsGoals } from '../modules/savings.js';
 import { renderDebts } from '../modules/debts.js';
 import { renderAdminData } from '../modules/admin.js';
@@ -27,6 +28,7 @@ function triggerRenderApp() {
 
 export function switchView(viewName) {
   const vDash = document.getElementById('viewDashboard');
+  const vWallets = document.getElementById('viewWallets');
   const vTx = document.getElementById('viewTransactions');
   const vSavings = document.getElementById('viewSavings');
   const vDebts = document.getElementById('viewDebts');
@@ -35,6 +37,7 @@ export function switchView(viewName) {
 
   const views = [
     { name: 'viewDashboard', el: vDash, page: 'dashboard', title: 'Ringkasan Keuangan' },
+    { name: 'viewWallets', el: vWallets, page: 'wallets', title: 'Dompet & Rekening' },
     { name: 'viewTransactions', el: vTx, page: 'transactions', title: 'Riwayat Transaksi' },
     { name: 'viewSavings', el: vSavings, page: 'savings', title: 'Celengan Impian & Wishlist' },
     { name: 'viewDebts', el: vDebts, page: 'debts', title: 'Catatan Hutang & Piutang' },
@@ -73,6 +76,8 @@ export function switchView(viewName) {
       if (c1) c1.resize();
       if (c2) c2.resize();
     }, 100);
+  } else if (viewName === 'viewWallets') {
+    renderWalletsView();
   } else if (viewName === 'viewTransactions') {
     renderTransactionsTable();
   } else if (viewName === 'viewSavings') {

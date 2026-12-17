@@ -25,7 +25,7 @@ export function updateAuthUI(isLoggedIn, userEmail) {
   if (!isAdmin) {
     const vAdmin = document.getElementById('viewAdmin');
     if (vAdmin && vAdmin.style.display !== 'none') {
-      const tabDash = document.querySelector('.nav-item[data-view="viewDashboard"]');
+      const tabDash = document.querySelector('.nav-item[data-page="dashboard"]');
       if (tabDash) tabDash.click();
     }
   }

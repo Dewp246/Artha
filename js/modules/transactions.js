@@ -5,9 +5,15 @@
 
 import { CATEGORIES } from '../config.js';
 import { appState, saveTransactions, addDeletedId } from '../state.js';
-import { formatRupiah, formatDate, getCategoryObj, escapeHtml } from '../utils.js';
+import { formatRupiah, formatDate, getCategoryObj, escapeHtml, isTransferTx, showToast } from '../utils.js';
 import { deleteFromSupabase } from '../api/sync.js';
 import { openModal, closeModal } from '../ui/modals.js';
+import {
+  computeWalletSnapshots,
+  populatePaymentSelects,
+  syncQuickPaymentChips,
+  isWalletFilterMatch
+} from './wallets.js';
 
 let appRenderer = null;
 export function setAppRenderer(fn) {
@@ -65,8 +71,11 @@ export function renderDashboardRecentTx() {
   recent.forEach(tx => {
     const cat = getCategoryObj(tx.category);
     const isIncome = tx.type === 'INCOME';
-    const amountColor = isIncome ? 'var(--income-green)' : 'var(--expense-red)';
+    const isTransfer = isTransferTx(tx);
+    const amountColor = isTransfer ? 'var(--savings-indigo)' : (isIncome ? 'var(--income-green)' : 'var(--expense-red)');
     const amountSign = isIncome ? '+' : '-';
+    const typeLabel = isTransfer ? 'Transfer' : (isIncome ? 'Pemasukan' : 'Pengeluaran');
+    const typeTagClass = isTransfer ? 'transfer' : (isIncome ? 'income' : 'expense');
     const paymentLabel = tx.payment === 'Uang di Mama' ? 'Uang di Orang Tua' : (tx.payment || 'Tunai / Cash');
     const safeNote = tx.note ? escapeHtml(tx.note) : '';
 
@@ -88,7 +97,7 @@ export function renderDashboardRecentTx() {
             <div class="recent-tx-meta">
               <span><i class="ri-calendar-line"></i> ${formatDate(tx.date)}</span>
               <span class="meta-dot">•</span>
-              <span><i class="ri-wallet-3-line"></i> ${paymentLabel}</span>
+              <span><i class="ri-wallet-3-line"></i> ${escapeHtml(paymentLabel)}</span>
             </div>
           </div>
         </div>
@@ -97,8 +106,8 @@ export function renderDashboardRecentTx() {
             <div class="tabular-nums recent-tx-amount" style="color: ${amountColor};">
               ${amountSign} ${formatRupiah(tx.amount)}
             </div>
-            <div class="recent-tx-type-tag ${isIncome ? 'income' : 'expense'}">
-              ${isIncome ? 'Pemasukan' : 'Pengeluaran'}
+            <div class="recent-tx-type-tag ${typeTagClass}">
+              ${typeLabel}
             </div>
           </div>
           <div class="recent-tx-actions">
@@ -124,22 +133,25 @@ export function renderMetrics() {
   const currentMonth = now.getMonth();
   const currentYear = now.getFullYear();
 
+  const { totalInitialBalances } = computeWalletSnapshots();
+
   let totalIncomeMonth = 0;
   let totalExpenseMonth = 0;
-  let netBalanceAllTime = 0;
+  let netBalanceAllTime = totalInitialBalances;
 
   (appState.transactions || []).forEach(tx => {
     const txDate = new Date(tx.date);
     const amount = Number(tx.amount) || 0;
+    const transfer = isTransferTx(tx);
 
     if (tx.type === 'INCOME') {
       netBalanceAllTime += amount;
-      if (txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
+      if (!transfer && txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
         totalIncomeMonth += amount;
       }
     } else {
       netBalanceAllTime -= amount;
-      if (txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
+      if (!transfer && txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
         totalExpenseMonth += amount;
       }
     }
@@ -180,15 +192,15 @@ export function renderPaymentChannels() {
 
   (appState.transactions || []).forEach(tx => {
     const txDate = new Date(tx.date);
-    if (tx.type === 'EXPENSE' && txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
+    if (!isTransferTx(tx) && tx.type === 'EXPENSE' && txDate.getMonth() === currentMonth && txDate.getFullYear() === currentYear) {
       const amount = Number(tx.amount) || 0;
       totalExpenseMonth += amount;
 
       let channelKey = 'Lainnya';
       const p = (tx.payment || '').toLowerCase();
-      if (p.includes('tunai') || p.includes('cash')) channelKey = 'Tunai / Cash';
-      else if (p.includes('bank') || p.includes('bca') || p.includes('mandiri') || p.includes('transfer')) channelKey = 'Transfer Bank';
-      else if (p.includes('qris') || p.includes('gopay') || p.includes('ovo') || p.includes('shopeepay') || p.includes('wallet')) channelKey = 'QRIS / E-Wallet';
+      if (p.includes('tunai') || p.includes('cash') || p.includes('dompet cadangan')) channelKey = 'Tunai / Cash';
+      else if (p.includes('bank') || p.includes('bca') || p.includes('mandiri') || p.includes('bri') || p.includes('bni') || p.includes('bsi') || p.includes('jago') || p.includes('seabank') || p.includes('blu') || p.includes('cimb') || p.includes('debit') || p.includes('transfer')) channelKey = 'Transfer Bank';
+      else if (p.includes('qris') || p.includes('gopay') || p.includes('ovo') || p.includes('shopeepay') || p.includes('dana') || p.includes('linkaja') || p.includes('wallet')) channelKey = 'QRIS / E-Wallet';
       else if (p.includes('orang tua') || p.includes('mama')) channelKey = 'Uang di Orang Tua';
 
       channelMap[channelKey].total += amount;
@@ -277,14 +289,7 @@ export function renderTransactionsTable() {
     const matchesCat = filterCategory === 'ALL' || tx.category === filterCategory;
 
     // 4. Payment Match
-    let matchesPayment = true;
-    if (filterPayment !== 'ALL') {
-      if (filterPayment === 'Uang di Orang Tua') {
-        matchesPayment = tx.payment === 'Uang di Orang Tua' || tx.payment === 'Uang di Mama';
-      } else {
-        matchesPayment = tx.payment === filterPayment;
-      }
-    }
+    const matchesPayment = isWalletFilterMatch(tx.payment, filterPayment);
 
     // 5. Date Range Match
     let matchesDate = true;
@@ -306,7 +311,7 @@ export function renderTransactionsTable() {
     }
 
     const matched = matchesSearch && matchesType && matchesCat && matchesPayment && matchesDate;
-    if (matched) {
+    if (matched && !isTransferTx(tx)) {
       if (tx.type === 'INCOME') sumIncome += Number(tx.amount) || 0;
       else sumExpense += Number(tx.amount) || 0;
     }
@@ -357,7 +362,8 @@ export function renderTransactionsTable() {
   filtered.forEach(tx => {
     const cat = getCategoryObj(tx.category);
     const isIncome = tx.type === 'INCOME';
-    const amountColor = isIncome ? 'var(--income-green)' : 'var(--expense-red)';
+    const isTransfer = isTransferTx(tx);
+    const amountColor = isTransfer ? 'var(--savings-indigo)' : (isIncome ? 'var(--income-green)' : 'var(--expense-red)');
     const amountSign = isIncome ? '+' : '-';
     const paymentLabel = tx.payment === 'Uang di Mama' ? 'Uang di Orang Tua' : (tx.payment || 'Tunai / Cash');
 
@@ -370,7 +376,7 @@ export function renderTransactionsTable() {
             <span>${cat.name}</span>
           </span>
         </td>
-        <td><span style="color: var(--text-secondary); font-size: 0.825rem;">${paymentLabel}</span></td>
+        <td><span style="color: var(--text-secondary); font-size: 0.825rem;">${escapeHtml(paymentLabel)}</span></td>
         <td style="color: var(--text-primary); font-size: 0.85rem;">${tx.note ? escapeHtml(tx.note) : '<span style="color: var(--text-muted);">-</span>'}</td>
         <td>
           <span class="tabular-nums" style="font-weight: 600; color: ${amountColor};">
@@ -397,6 +403,7 @@ export function renderTransactionsTable() {
 }
 
 export function openAddTxModal(editId = null) {
+  populatePaymentSelects();
   const form = document.getElementById('formTransaction');
   if (form) form.reset();
 
@@ -415,7 +422,17 @@ export function openAddTxModal(editId = null) {
       const txAmountInput = document.getElementById('txAmount');
       if (txAmountInput) txAmountInput.value = tx.amount;
       const txPaymentInput = document.getElementById('txPayment');
-      if (txPaymentInput) txPaymentInput.value = tx.payment === 'Uang di Mama' ? 'Uang di Orang Tua' : (tx.payment || 'Tunai / Cash');
+      const normalizedPayment = tx.payment === 'Uang di Mama' ? 'Uang di Orang Tua' : (tx.payment || 'Tunai / Cash');
+      if (txPaymentInput) {
+        if (!Array.from(txPaymentInput.options).some(o => o.value === normalizedPayment)) {
+          const opt = document.createElement('option');
+          opt.value = normalizedPayment;
+          opt.textContent = normalizedPayment;
+          txPaymentInput.appendChild(opt);
+        }
+        txPaymentInput.value = normalizedPayment;
+        syncQuickPaymentChips(txPaymentInput.value);
+      }
       const txNoteInput = document.getElementById('txNote');
       if (txNoteInput) txNoteInput.value = tx.note || '';
 
@@ -436,6 +453,8 @@ export function openAddTxModal(editId = null) {
     const txIdInput = document.getElementById('txId');
     if (txIdInput) txIdInput.value = '';
     document.getElementById('btnToggleExpense')?.click();
+    const txPaymentInput = document.getElementById('txPayment');
+    if (txPaymentInput) syncQuickPaymentChips(txPaymentInput.value);
   }
 
   openModal('modalTransaction');
@@ -453,7 +472,7 @@ export async function handleSaveTransaction(e) {
   const note = (document.getElementById('txNote')?.value || '').trim();
 
   if (!amount || amount <= 0) {
-    alert('Jumlah transaksi harus lebih dari 0!');
+    showToast('Jumlah transaksi harus lebih dari 0!', 'danger');
     return;
   }
 
@@ -486,6 +505,7 @@ export async function handleSaveTransaction(e) {
   // 2. Tutup modal & perbarui seluruh tampilan antarmuka seketika
   closeModal('modalTransaction');
   triggerRenderApp();
+  showToast(id ? 'Transaksi diperbarui!' : 'Transaksi berhasil dicatat!', 'success');
 }
 
 export function editTransaction(id) {
